@@ -1,6 +1,6 @@
 (async () => {
   // Taxly Coretax extractor — READ-ONLY: hanya outputinvoice/list, outputinvoice/view, tinsearch/search.
-  const VER = "1";
+  const VER = "2";
   const old = document.getElementById("txly-x"); if (old) old.remove();
   const box = document.createElement("div"); box.id = "txly-x";
   box.style.cssText = "position:fixed;z-index:2147483647;right:16px;bottom:16px;width:min(420px,calc(100vw - 32px));background:rgb(15,58,65);color:rgb(255,255,255);font:14px/1.45 system-ui,sans-serif;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:16px";
@@ -58,16 +58,21 @@
       if (d.length < 50 || !good.length) break;
     }
     if (!rows.length) return fail(`Tidak ada faktur berstatus CREATED${masa ? " di masa yang dipilih" : ""}.`);
-    if (rows.some(r => !("Reference" in r) || !("BuyerTIN" in r))) throw new Error("Format daftar faktur berubah (kolom hilang).");
+    if (rows.every(r => !("Reference" in r) && !("BuyerTIN" in r))) throw new Error("Format daftar faktur berubah (kolom hilang).");
+    const skipped = []; // faktur draft kosong (dibuat tapi belum diisi) dilewati, bukan bikin gagal semua
 
     // 3) Detail + data NPWP pembeli, 4 sekaligus
     const tinCache = new Map(); const out = new Array(rows.length); let done = 0, idx = 0;
     const one = async (k) => {
       const r = rows[k];
       const v = await post("outputinvoice/view", { RecordIdentifier: r.RecordId, EinvoiceVATStatus: "VAT_VAT", TaxpayerAggregateIdentifier: TP });
-      const fd = typeof v?.Payload?.FormData === "string" ? JSON.parse(v.Payload.FormData) : null;
+      let fd = null;
+      try { fd = typeof v?.Payload?.FormData === "string" ? JSON.parse(v.Payload.FormData) : (v?.Payload?.FormDataObj || null); } catch (_) {}
       const B = fd?.BuyerInformationData, T = fd?.TransactionDocumentData, D = fd?.TransactionDetailsData;
-      if (!B || !T || !Array.isArray(D?.Rows)) throw new Error("Format detail faktur berubah.");
+      if (!B || !T || !Array.isArray(D?.Rows) || !D.Rows.length || !(B.BuyerTIN || r.BuyerTIN)) {
+        skipped.push(String(r.Reference || T?.Reference || "(tanpa nomor)"));
+        out[k] = null; done++; show(`Membaca detail faktur ${done}/${rows.length}…`); return;
+      }
       const tgl = String(T.InvoiceDate || r.TaxInvoiceDate || "").slice(0, 10);
       const npwp = B.BuyerTIN || r.BuyerTIN || "";
       if (npwp && !tinCache.has(npwp)) tinCache.set(npwp, post("tinsearch/search", { TIN: npwp, isSubmitted: "false", IsTransactionCode06: false, InvoicePeriod: tgl + "T00:00:00" }).then(j => j?.Payload?.Message || null).catch(() => null));
@@ -93,9 +98,12 @@
     };
     await Promise.all(Array.from({ length: Math.min(4, rows.length) }, async () => { while (idx < rows.length) { const k = idx++; await one(k); await new Promise(r => setTimeout(r, 150)); } }));
 
-    const json = JSON.stringify({ extractedAt: new Date().toISOString(), source: "bookmarklet v" + VER, invoices: out });
+    const filled = out.filter(Boolean);
+    if (!filled.length) throw new Error(`Semua ${rows.length} faktur kosong atau formatnya tidak terbaca.`);
+    out.length = 0; out.push(...filled);
+    const json = JSON.stringify({ extractedAt: new Date().toISOString(), source: "bookmarklet v" + VER, invoices: out, dilewati: skipped });
     const noTin = out.filter(x => !x.alamatTerdaftar.length).length;
-    show(`<div><b>${out.length}</b> faktur CREATED terbaca${masa ? ` (${masa})` : ""}.${noTin ? ` <span style="color:rgb(242,181,68)">${noTin} tanpa data alamat terdaftar.</span>` : ""}</div><div style="opacity:.75;font-size:12.5px;margin-top:4px">Salin, lalu tempel di Taxly → Cek Coretax.</div>`
+    show(`<div><b>${out.length}</b> faktur CREATED terbaca${masa ? ` (${masa})` : ""}.${noTin ? ` <span style="color:rgb(242,181,68)">${noTin} tanpa data alamat terdaftar.</span>` : ""}</div>${skipped.length ? `<div style="color:rgb(242,181,68);font-size:12.5px;margin-top:4px">${skipped.length} faktur kosong dilewati (draft belum diisi): ${skipped.slice(0, 6).join(", ")}${skipped.length > 6 ? "…" : ""}</div>` : ""}<div style="opacity:.75;font-size:12.5px;margin-top:4px">Salin, lalu tempel di Taxly → Cek Coretax.</div>`
       + btn("txly-s", "Salin JSON", "rgb(242,181,68)") + btn("txly-d", "Download", "rgb(159,216,203)") + btn("txly-c", "Tutup", "rgb(221,221,221)"));
     document.getElementById("txly-s").onclick = async (e) => {
       try { await navigator.clipboard.writeText(json); e.target.textContent = "Tersalin ✓"; }

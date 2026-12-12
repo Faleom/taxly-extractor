@@ -9,7 +9,9 @@ and shows a panel to copy/download the JSON for Taxly → Cek Coretax.
 Bookmarklet (loads a pinned version through jsDelivr, which Coretax's CSP allows):
 
 ```
-javascript:void(document.head.appendChild(document.createElement('script')).src='https://cdn.jsdelivr.net/gh/Faleom/taxly-extractor@7eb65384ee479e28bafd46dd3714b795c80a4900/taxly-coretax.js')
+javascript:void(document.head.appendChild(document.createElement('script')).src='https://cdn.jsdelivr.net/gh/Faleom/taxly-extractor@main/taxly-coretax.js')
 ```
 
-The bookmarklet is pinned to a commit hash, so later pushes to this repo never change what it runs until the bookmark is updated.
+The bookmarklet loads the latest `main` through jsDelivr, so every device picks up a fix after a push (jsDelivr can cache a branch for up to 12 hours; open https://purge.jsdelivr.net/gh/Faleom/taxly-extractor@main/taxly-coretax.js to refresh it right away).
+
+Empty draft invoices (created but never filled) are skipped and listed in `dilewati` instead of failing the whole run.
