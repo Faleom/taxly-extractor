@@ -1,6 +1,6 @@
 (async () => {
   // Taxly Coretax extractor — READ-ONLY: hanya outputinvoice/list, outputinvoice/view, tinsearch/search.
-  const VER = "2";
+  const VER = "3";
   const old = document.getElementById("txly-x"); if (old) old.remove();
   const box = document.createElement("div"); box.id = "txly-x";
   box.style.cssText = "position:fixed;z-index:2147483647;right:16px;bottom:16px;width:min(420px,calc(100vw - 32px));background:rgb(15,58,65);color:rgb(255,255,255);font:14px/1.45 system-ui,sans-serif;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:16px";
@@ -12,6 +12,23 @@
   if (!/coretaxdjp\.pajak\.go\.id/.test(location.host) || !/\/output-tax/.test(location.pathname)) {
     return fail("Buka dulu Coretax → e-Faktur → <b>Pajak Keluaran</b>, lalu jalankan lagi.");
   }
+
+  // 0) Pilih tanggal di sini, tidak perlu filter tabel Coretax
+  const pad = (n) => String(n).padStart(2, "0");
+  const now = new Date(); const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  let last = {}; try { last = JSON.parse(localStorage.getItem("txly-range") || "{}"); } catch (_) {}
+  const inp = (id, v) => `<input id="${id}" type="date" value="${v}" style="width:100%;min-height:42px;border-radius:9px;border:0;padding:0 10px;font:15px system-ui;color:rgb(15,58,65);background:rgb(255,255,255)">`;
+  show(`<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px">
+      <label style="font-size:12.5px;opacity:.8">Dari tanggal${inp("txly-d1", last.d1 || todayStr)}</label>
+      <label style="font-size:12.5px;opacity:.8">Sampai tanggal${inp("txly-d2", last.d2 || todayStr)}</label></div>
+    <div style="font-size:12px;opacity:.75;margin-top:6px">Hanya faktur CREATED. Tanggal = tanggal faktur.</div>` + btn("txly-go", "Ambil", "rgb(242,181,68)") + btn("txly-c", "Batal", "rgb(221,221,221)"));
+  document.getElementById("txly-c").onclick = () => box.remove();
+  const range = await new Promise(res => { document.getElementById("txly-go").onclick = () => res({ d1: document.getElementById("txly-d1").value, d2: document.getElementById("txly-d2").value }); });
+  if (!range.d1 || !range.d2) return fail("Isi kedua tanggal dulu.");
+  if (range.d1 > range.d2) [range.d1, range.d2] = [range.d2, range.d1];
+  try { localStorage.setItem("txly-range", JSON.stringify(range)); } catch (_) {}
+  const fmtD = (d) => d.split("-").reverse().join("/");
+  const rangeLabel = range.d1 === range.d2 ? fmtD(range.d1) : `${fmtD(range.d1)} – ${fmtD(range.d2)}`;
 
   // 1) Ambil header login dari request tabel Coretax sendiri (klik ↻ = muat ulang tabel, read-only)
   show("Mengambil sesi login…");
@@ -40,24 +57,34 @@
   };
 
   try {
-    // 2) Daftar faktur CREATED (semua halaman)
-    // Pakai filter masa & tahun yang sedang dipilih di tabel Coretax, status dipaksa CREATED saja
-    // Ikut semua filter yang sedang dipakai di tabel (masa, tahun, tanggal, pembeli, dll.), kecuali status
-    const keep = (listBody.Filters || []).filter(f => f.PropertyName !== "TaxInvoiceStatus");
-    const masa = keep.map(f => Array.isArray(f.Value) ? f.Value.join(",") : String(f.Value).slice(0, 10)).join(" / ");
-    show(`Membaca daftar faktur CREATED${masa ? ` (${masa})` : ""}…`);
-    const rows = [], seen = new Set();
-    for (let page = 0; page < 60; page++) {
-      const j = await post("outputinvoice/list", { SellerTaxpayerAggregateIdentifier: TP, First: page * 50, Rows: 50, SortField: "", SortOrder: 1,
-        Filters: [...keep, { PropertyName: "TaxInvoiceStatus", Value: ["CREATED"], MatchMode: "contains", CaseSensitive: true, AsString: false }],
-        LanguageId: "en-US", TaxpayerAggregateIdentifier: TP });
-      const d = j?.Payload?.Data;
-      if (!Array.isArray(d)) throw new Error("Format daftar faktur berubah.");
-      const good = d.filter(x => x && x.RecordId && !seen.has(x.RecordId));
-      good.forEach(x => { seen.add(x.RecordId); rows.push(x); });
-      if (d.length < 50 || !good.length) break;
-    }
-    if (!rows.length) return fail(`Tidak ada faktur berstatus CREATED${masa ? " di masa yang dipilih" : ""}.`);
+    // 2) Daftar faktur CREATED pada tanggal yang dipilih. Ambil per masa (bulan) lalu saring per tanggal di sini.
+    show(`Membaca faktur CREATED ${rangeLabel}…`);
+    const months = [];
+    for (let y = +range.d1.slice(0, 4), m = +range.d1.slice(5, 7); y * 12 + m <= +range.d2.slice(0, 4) * 12 + +range.d2.slice(5, 7); m === 12 ? (y++, m = 1) : m++) months.push([y, m]);
+    const statusF = { PropertyName: "TaxInvoiceStatus", Value: ["CREATED"], MatchMode: "contains", CaseSensitive: true, AsString: false };
+    const fetchAll = async (filters) => {
+      const out = [], seen = new Set();
+      for (let page = 0; page < 80; page++) {
+        const j = await post("outputinvoice/list", { SellerTaxpayerAggregateIdentifier: TP, First: page * 50, Rows: 50, SortField: "", SortOrder: 1, Filters: [...filters, statusF], LanguageId: "en-US", TaxpayerAggregateIdentifier: TP });
+        const d = j?.Payload?.Data;
+        if (!Array.isArray(d)) throw new Error("Format daftar faktur berubah.");
+        const good = d.filter(x => x && x.RecordId && !seen.has(x.RecordId));
+        good.forEach(x => { seen.add(x.RecordId); out.push(x); });
+        show(`Membaca faktur CREATED ${rangeLabel}… (${out.length} dibaca)`);
+        if (d.length < 50 || !good.length) break;
+      }
+      return out;
+    };
+    const inRange = (x) => { const t = String(x.TaxInvoiceDate || "").slice(0, 10); return t >= range.d1 && t <= range.d2; };
+    let all = [];
+    for (const [y, m] of months) all.push(...await fetchAll([
+      { PropertyName: "TaxInvoicePeriod", Value: "TD.007" + pad(m), MatchMode: "equals", CaseSensitive: true, AsString: false },
+      { PropertyName: "TaxInvoiceYear", Value: String(y), MatchMode: "equals", CaseSensitive: true, AsString: false },
+    ]));
+    let rows = all.filter(inRange);
+    // Cadangan: kalau kode masa ternyata beda, ambil semua CREATED lalu saring per tanggal
+    if (!rows.length) rows = (await fetchAll([])).filter(inRange);
+    if (!rows.length) return fail(`Tidak ada faktur CREATED dengan tanggal ${rangeLabel}.`);
     if (rows.every(r => !("Reference" in r) && !("BuyerTIN" in r))) throw new Error("Format daftar faktur berubah (kolom hilang).");
     const skipped = []; // faktur draft kosong (dibuat tapi belum diisi) dilewati, bukan bikin gagal semua
 
@@ -103,7 +130,7 @@
     out.length = 0; out.push(...filled);
     const json = JSON.stringify({ extractedAt: new Date().toISOString(), source: "bookmarklet v" + VER, invoices: out, dilewati: skipped });
     const noTin = out.filter(x => !x.alamatTerdaftar.length).length;
-    show(`<div><b>${out.length}</b> faktur CREATED terbaca${masa ? ` (${masa})` : ""}.${noTin ? ` <span style="color:rgb(242,181,68)">${noTin} tanpa data alamat terdaftar.</span>` : ""}</div>${skipped.length ? `<div style="color:rgb(242,181,68);font-size:12.5px;margin-top:4px">${skipped.length} faktur kosong dilewati (draft belum diisi): ${skipped.slice(0, 6).join(", ")}${skipped.length > 6 ? "…" : ""}</div>` : ""}<div style="opacity:.75;font-size:12.5px;margin-top:4px">Salin, lalu tempel di Taxly → Cek Coretax.</div>`
+    show(`<div><b>${out.length}</b> faktur CREATED terbaca (${rangeLabel}).${noTin ? ` <span style="color:rgb(242,181,68)">${noTin} tanpa data alamat terdaftar.</span>` : ""}</div>${skipped.length ? `<div style="color:rgb(242,181,68);font-size:12.5px;margin-top:4px">${skipped.length} faktur kosong dilewati (draft belum diisi): ${skipped.slice(0, 6).join(", ")}${skipped.length > 6 ? "…" : ""}</div>` : ""}<div style="opacity:.75;font-size:12.5px;margin-top:4px">Salin, lalu tempel di Taxly → Cek Coretax.</div>`
       + btn("txly-s", "Salin JSON", "rgb(242,181,68)") + btn("txly-d", "Download", "rgb(159,216,203)") + btn("txly-c", "Tutup", "rgb(221,221,221)"));
     document.getElementById("txly-s").onclick = async (e) => {
       try { await navigator.clipboard.writeText(json); e.target.textContent = "Tersalin ✓"; }
