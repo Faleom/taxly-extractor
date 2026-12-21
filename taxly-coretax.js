@@ -1,6 +1,6 @@
 (async () => {
   // Taxly Coretax extractor — READ-ONLY: hanya outputinvoice/list, outputinvoice/view, tinsearch/search.
-  const VER = "3";
+  const VER = "4";
   const old = document.getElementById("txly-x"); if (old) old.remove();
   const box = document.createElement("div"); box.id = "txly-x";
   box.style.cssText = "position:fixed;z-index:2147483647;right:16px;bottom:16px;width:min(420px,calc(100vw - 32px));background:rgb(15,58,65);color:rgb(255,255,255);font:14px/1.45 system-ui,sans-serif;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:16px";
@@ -21,9 +21,11 @@
   show(`<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px">
       <label style="font-size:12.5px;opacity:.8">Dari tanggal${inp("txly-d1", last.d1 || todayStr)}</label>
       <label style="font-size:12.5px;opacity:.8">Sampai tanggal${inp("txly-d2", last.d2 || todayStr)}</label></div>
-    <div style="font-size:12px;opacity:.75;margin-top:6px">Hanya faktur CREATED. Tanggal = tanggal faktur.</div>` + btn("txly-go", "Ambil", "rgb(242,181,68)") + btn("txly-c", "Batal", "rgb(221,221,221)"));
+    <label style="display:block;font-size:12.5px;opacity:.8;margin-top:8px">Ambil N faktur terbaru (kosong = semua)<input id="txly-n" type="number" min="1" inputmode="numeric" value="${last.n || ""}" placeholder="semua" style="width:100%;min-height:42px;border-radius:9px;border:0;padding:0 10px;font:15px system-ui;color:rgb(15,58,65);background:rgb(255,255,255)"></label>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px;cursor:pointer"><input id="txly-xml" type="checkbox" ${last.xml === false ? "" : "checked"} style="width:18px;height:18px"> Hanya yang di-import lewat XML</label>
+    <div style="font-size:12px;opacity:.75;margin-top:6px">Hanya faktur CREATED. Tanggal = tanggal faktur. Terbaru = paling akhir dibuat di Coretax.</div>` + btn("txly-go", "Ambil", "rgb(242,181,68)") + btn("txly-c", "Batal", "rgb(221,221,221)"));
   document.getElementById("txly-c").onclick = () => box.remove();
-  const range = await new Promise(res => { document.getElementById("txly-go").onclick = () => res({ d1: document.getElementById("txly-d1").value, d2: document.getElementById("txly-d2").value }); });
+  const range = await new Promise(res => { document.getElementById("txly-go").onclick = () => res({ d1: document.getElementById("txly-d1").value, d2: document.getElementById("txly-d2").value, n: Math.max(0, parseInt(document.getElementById("txly-n").value, 10) || 0), xml: document.getElementById("txly-xml").checked }); });
   if (!range.d1 || !range.d2) return fail("Isi kedua tanggal dulu.");
   if (range.d1 > range.d2) [range.d1, range.d2] = [range.d2, range.d1];
   try { localStorage.setItem("txly-range", JSON.stringify(range)); } catch (_) {}
@@ -85,6 +87,11 @@
     // Cadangan: kalau kode masa ternyata beda, ambil semua CREATED lalu saring per tanggal
     if (!rows.length) rows = (await fetchAll([])).filter(inRange);
     if (!rows.length) return fail(`Tidak ada faktur CREATED dengan tanggal ${rangeLabel}.`);
+    const totalTgl = rows.length;
+    if (range.xml) { rows = rows.filter(x => String(x.InputMethod || "").toUpperCase() === "XML"); if (!rows.length) return fail(`Ada ${totalTgl} faktur CREATED tanggal ${rangeLabel}, tapi tidak ada yang di-import lewat XML. Hilangkan centang "Hanya XML" kalau mau semua.`); }
+    rows.sort((a, b) => String(b.CreationDate || "").localeCompare(String(a.CreationDate || "")));
+    if (range.n && rows.length > range.n) rows = rows.slice(0, range.n);
+    const pilihan = [range.xml ? "hanya XML" : null, range.n ? `${range.n} terbaru` : null].filter(Boolean).join(", ");
     if (rows.every(r => !("Reference" in r) && !("BuyerTIN" in r))) throw new Error("Format daftar faktur berubah (kolom hilang).");
     const skipped = []; // faktur draft kosong (dibuat tapi belum diisi) dilewati, bukan bikin gagal semua
 
@@ -130,7 +137,7 @@
     out.length = 0; out.push(...filled);
     const json = JSON.stringify({ extractedAt: new Date().toISOString(), source: "bookmarklet v" + VER, invoices: out, dilewati: skipped });
     const noTin = out.filter(x => !x.alamatTerdaftar.length).length;
-    show(`<div><b>${out.length}</b> faktur CREATED terbaca (${rangeLabel}).${noTin ? ` <span style="color:rgb(242,181,68)">${noTin} tanpa data alamat terdaftar.</span>` : ""}</div>${skipped.length ? `<div style="color:rgb(242,181,68);font-size:12.5px;margin-top:4px">${skipped.length} faktur kosong dilewati (draft belum diisi): ${skipped.slice(0, 6).join(", ")}${skipped.length > 6 ? "…" : ""}</div>` : ""}<div style="opacity:.75;font-size:12.5px;margin-top:4px">Salin, lalu tempel di Taxly → Cek Coretax.</div>`
+    show(`<div><b>${out.length}</b> faktur CREATED terbaca (${rangeLabel}${pilihan ? `, ${pilihan}` : ""}; ${totalTgl} di tanggal itu).${noTin ? ` <span style="color:rgb(242,181,68)">${noTin} tanpa data alamat terdaftar.</span>` : ""}</div>${skipped.length ? `<div style="color:rgb(242,181,68);font-size:12.5px;margin-top:4px">${skipped.length} faktur kosong dilewati (draft belum diisi): ${skipped.slice(0, 6).join(", ")}${skipped.length > 6 ? "…" : ""}</div>` : ""}<div style="opacity:.75;font-size:12.5px;margin-top:4px">Salin, lalu tempel di Taxly → Cek Coretax.</div>`
       + btn("txly-s", "Salin JSON", "rgb(242,181,68)") + btn("txly-d", "Download", "rgb(159,216,203)") + btn("txly-c", "Tutup", "rgb(221,221,221)"));
     document.getElementById("txly-s").onclick = async (e) => {
       try { await navigator.clipboard.writeText(json); e.target.textContent = "Tersalin ✓"; }
