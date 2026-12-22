@@ -9,7 +9,7 @@ and shows a panel to copy/download the JSON for Taxly → Cek Coretax.
 Bookmarklet (loads a pinned version through jsDelivr, which Coretax's CSP allows):
 
 ```
-javascript:void(document.head.appendChild(document.createElement('script')).src='https://cdn.jsdelivr.net/gh/Faleom/taxly-extractor@main/taxly-coretax.js')
+javascript:void(document.head.appendChild(document.createElement('script')).src='https://cdn.jsdelivr.net/gh/Faleom/taxly-extractor@main/taxly-coretax.js?t='+Date.now())
 ```
 
 The bookmarklet loads the latest `main` through jsDelivr, so every device picks up a fix after a push (jsDelivr can cache a branch for up to 12 hours; open https://purge.jsdelivr.net/gh/Faleom/taxly-extractor@main/taxly-coretax.js to refresh it right away).
