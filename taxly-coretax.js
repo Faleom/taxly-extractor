@@ -1,6 +1,6 @@
 (async () => {
   // Taxly Coretax extractor — READ-ONLY: hanya outputinvoice/list, outputinvoice/view, outputinvoice/xml-monitoring, tinsearch/search.
-  const VER = "5";
+  const VER = "6";
   const old = document.getElementById("txly-x"); if (old) old.remove();
   const box = document.createElement("div"); box.id = "txly-x";
   box.style.cssText = "position:fixed;z-index:2147483647;right:16px;bottom:16px;width:min(420px,calc(100vw - 32px));background:rgb(15,58,65);color:rgb(255,255,255);font:14px/1.45 system-ui,sans-serif;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:16px";
@@ -116,7 +116,7 @@
     if (range.mode === "batch") {
       // Faktur hasil satu file XML: dibuat Coretax di antara waktu upload dan selesai proses
       const U = range.up, want = nOf(U);
-      const t0 = new Date(U.CreationDate).getTime() - 15000, t1 = new Date(U.LastUpdatedDate || U.CreationDate).getTime() + 180000;
+      const t0 = new Date(U.CreationDate).getTime() - 15000, t1 = new Date(U.LastUpdatedDate || U.CreationDate).getTime() + 15000;
       const inBatch = (x) => { const t = new Date(x.CreationDate).getTime(); return t >= t0 && t <= t1 && String(x.InputMethod || "XML").toUpperCase() === "XML"; };
       const ud = new Date(U.CreationDate); const ms = [];
       for (let k = 0; k < 3; k++) { const d = new Date(ud.getFullYear(), ud.getMonth() - k, 1); ms.push([d.getFullYear(), d.getMonth() + 1]); }
